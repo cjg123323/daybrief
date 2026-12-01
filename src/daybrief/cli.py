@@ -10,7 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from daybrief import config as config_mod
-from daybrief import progress, sync
+from daybrief import http, progress, sync
 from daybrief.digest import merge_digest
 from daybrief.llm import make_llm
 from daybrief.pipeline import filter as flt
@@ -31,6 +31,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     models = cfg["llm"]["models"]
 
     items, failures = [], []
+    # 작업 스케줄러가 로그온 직후 돌리면 네트워크가 아직 없을 수 있다 → 최대 2분 기다린 뒤 시작
+    if not http.wait_for_network():
+        print("[net] 2분 기다려도 네트워크 없음 — 그대로 진행", file=sys.stderr)
     do_sync = sync.enabled(cfg) and not args.dry_run
     if do_sync and (err := sync.pull(cfg)):  # 다른 기기의 digest·progress를 먼저 받는다
         failures.append({"source": "sync", "error": err})

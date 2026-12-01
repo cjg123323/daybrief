@@ -1,6 +1,7 @@
 """공용 HTTP 클라이언트: 타임아웃, 재시도, 호스트별 요청 간격."""
 from __future__ import annotations
 
+import socket
 import time
 from urllib.parse import urlparse
 
@@ -36,3 +37,20 @@ def get(url: str, *, params: dict | None = None, min_interval: float = 1.0,
             time.sleep(2 ** attempt)
     assert last_exc is not None
     raise last_exc
+
+
+def wait_for_network(hosts: tuple[str, ...] = ("api.openalex.org", "github.com"), *, timeout: float = 120.0,
+                     interval: float = 5.0) -> bool:
+    """로그온 직후 실행되면 Wi-Fi가 아직 안 붙어 DNS가 실패한다 (getaddrinfo failed).
+    hosts 중 하나라도 이름이 풀릴 때까지 기다린다. timeout 안에 안 되면 False (그래도 실행은 계속, 실패는 상단 표시)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        for h in hosts:
+            try:
+                socket.getaddrinfo(h, 443)
+                return True
+            except OSError:
+                continue
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval)
