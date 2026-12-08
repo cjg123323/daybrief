@@ -95,6 +95,9 @@ fetch → dedupe(seen ids) → prefilter(키워드/임베딩, 무료) → LLM ju
 - 원본 통째 요약 금지. 추출 대상: 사용자 메시지, 편집된 파일 목록, 실행 명령, 그리고 같은 기간 `git log --stat`.
 - 계층 요약: daily(세션→일) → weekly(일 7개→주) → monthly(주→월). 상위 요약은 하위 요약만 입력으로 씀.
 - 선택: Claude Code `SessionEnd` hook으로 세션 종료 시 한 줄 요약을 바로 남기기.
+- 당일 공백 (`live.py`): 일간 요약은 끝난 날만 만든다(반쪽 요약이 주간·월간을 오염시키지 않게). 대신 `daybrief serve`가
+  5분마다 오늘 활동 목록을, 활동이 바뀌면 최대 1시간에 한 번 저가 모델 요약을 `dashboard/.live.json`(git 제외)에 쓰고
+  바탕화면을 다시 그린다. `data/progress/`에는 쓰지 않는다. 어제 카드는 그날 일간 요약이 생기면 사라진다.
 
 ## 7. 표시 (8번) / 피드백 (9번)
 

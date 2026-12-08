@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -256,7 +257,8 @@ def cmd_init_journals(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    """바탕화면 '저장' 버튼용 로컬 서버 (127.0.0.1). 로그온 시 작업 스케줄러가 띄운다 (install_windows.ps1)."""
+    """바탕화면 '저장' 버튼용 로컬 서버 (127.0.0.1) + '진행 중' 카드 갱신 루프.
+    로그온 시 작업 스케줄러가 띄운다 (install_windows.ps1)."""
     import logging
 
     from daybrief import serve
@@ -270,11 +272,47 @@ def cmd_serve(args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
     srv = serve.make_server(cfg, args.port)
     logging.getLogger("daybrief.serve").info("listening on http://127.0.0.1:%d", srv.server_address[1])
+    stop = threading.Event()
+    threading.Thread(target=_live_loop, args=(args.config, stop), daemon=True, name="live").start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        stop.set()
     return 0
+
+
+def _live_loop(config_path: str, stop: threading.Event) -> None:
+    """'진행 중' 카드 갱신 (live.py). 설정은 매번 다시 읽는다 (서버는 며칠씩 떠 있으므로).
+    실패해도 서버는 계속 돈다."""
+    import logging
+
+    from daybrief import live
+
+    log = logging.getLogger("daybrief.live")
+    log.info("live loop started")
+    llm = None
+    while True:
+        wait = 300.0
+        try:
+            cfg = config_mod.load(config_path)
+            ls = live.settings(cfg)
+            if ls is not None:
+                wait = max(60.0, ls["minutes"] * 60)
+                if llm is None and ls["summarize"]:
+                    try:
+                        llm = make_llm(cfg["llm"]["provider"])
+                    except Exception as e:  # noqa: BLE001 — SDK·키가 없으면 요약 없이 목록만
+                        log.warning("live: LLM unavailable (%s) — list only", type(e).__name__)
+                now = datetime.now(ZoneInfo(cfg["timezone"]))
+                if live.tick(cfg, now, llm if ls["summarize"] else None):
+                    dashboard.write(cfg)
+                    log.info("live: dashboard updated")
+        except Exception:  # noqa: BLE001
+            log.exception("live tick failed")
+        if stop.wait(wait):
+            return
 
 
 def main(argv: list[str] | None = None) -> int:

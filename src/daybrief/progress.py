@@ -57,6 +57,8 @@ class DayActivity:
     commands: list[str] = field(default_factory=list)
     sessions: set[str] = field(default_factory=set)
     commits: list[str] = field(default_factory=list)
+    titles: list[str] = field(default_factory=list)  # Claude Code가 붙인 세션 제목 (ai-title)
+    last_at: datetime | None = None                    # 그날 마지막 활동 시각 (설정 시간대)
 
     def empty(self) -> bool:
         return not (self.messages or self.files or self.commands or self.commits)
@@ -95,18 +97,34 @@ def _scrub(text: str, terms: list[re.Pattern[str]] | None) -> str:
     return redact(_HOME.sub("~", text), terms)
 
 
-def _local_day(ts: str, tz: ZoneInfo) -> date | None:
+def _local_time(ts: str, tz: ZoneInfo) -> datetime | None:
     try:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(tz).date()
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(tz)
     except (ValueError, AttributeError):
         return None
 
 
+def _local_day(ts: str, tz: ZoneInfo) -> date | None:
+    t = _local_time(ts, tz)
+    return t.date() if t else None
+
+
+def _push(items: list[str], value: str, cap: int, tail: bool) -> None:
+    """cap개까지. tail이면 넘칠 때 오래된 것을 버린다 (진행 중 카드는 '방금 한 일'이 중요)."""
+    if len(items) < cap:
+        items.append(value)
+    elif tail:
+        del items[0]
+        items.append(value)
+
+
 def scan_logs(root: Path, projects: list[dict[str, Any]], *, tz: ZoneInfo, since: date, until: date,
               terms: list[re.Pattern[str]] | None = None, max_messages: int = 40,
-              max_commands: int = 30) -> dict[tuple[str, date], DayActivity]:
-    """since ≤ 날짜 < until 인 활동을 (프로젝트, 날짜)별로 모은다. 날짜는 설정 시간대 기준."""
+              max_commands: int = 30, tail: bool = False) -> dict[tuple[str, date], DayActivity]:
+    """since ≤ 날짜 < until 인 활동을 (프로젝트, 날짜)별로 모은다. 날짜는 설정 시간대 기준.
+    tail=False(일간 요약): 그날 처음 max개. tail=True(진행 중 카드): 마지막 max개."""
     out: dict[tuple[str, date], DayActivity] = {}
+    titles: dict[str, str] = {}
     if not root.exists():
         return out
     for f in root.glob("*/*.jsonl"):
@@ -119,10 +137,14 @@ def scan_logs(root: Path, projects: list[dict[str, Any]], *, tz: ZoneInfo, since
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if rec.get("type") == "ai-title" and rec.get("sessionId") and rec.get("aiTitle"):
+                    titles[str(rec["sessionId"])] = str(rec["aiTitle"])  # 같은 세션의 마지막 제목이 이긴다
+                    continue
                 if rec.get("type") not in ("user", "assistant") or rec.get("isSidechain"):
                     continue
-                d = _local_day(rec.get("timestamp") or "", tz)
-                if d is None or not since <= d < until:
+                t = _local_time(rec.get("timestamp") or "", tz)
+                d = t.date() if t else None
+                if t is None or d is None or not since <= d < until:
                     continue
                 proj = _project_for(rec.get("cwd"), projects)
                 if proj is None:
@@ -130,12 +152,13 @@ def scan_logs(root: Path, projects: list[dict[str, Any]], *, tz: ZoneInfo, since
                 act = out.setdefault((proj["name"], d), DayActivity(proj["name"], d))
                 if rec.get("sessionId"):
                     act.sessions.add(str(rec["sessionId"]))
+                if act.last_at is None or t > act.last_at:
+                    act.last_at = t
                 if rec["type"] == "user":
                     text = _user_text(rec).strip()
                     # 슬래시 명령·시스템 태그(<command-name> 등)와 중단 표시는 사람이 쓴 요청이 아님
-                    if text and not text.startswith(("<", "[Request interrupted")) \
-                            and len(act.messages) < max_messages:
-                        act.messages.append(_scrub(_clip(text, 300), terms))
+                    if text and not text.startswith(("<", "[Request interrupted")):
+                        _push(act.messages, _scrub(_clip(text, 300), terms), max_messages, tail)
                     continue
                 for b in (rec.get("message") or {}).get("content") or []:
                     if not isinstance(b, dict) or b.get("type") != "tool_use":
@@ -147,8 +170,10 @@ def scan_logs(root: Path, projects: list[dict[str, Any]], *, tz: ZoneInfo, since
                             act.files[_scrub(_rel(fp, proj["path"]), terms)] += 1
                     elif b.get("name") in SHELL_TOOLS and inp.get("command"):
                         cmd = _scrub(_clip(str(inp["command"]).splitlines()[0], 120), terms)
-                        if cmd not in act.commands and len(act.commands) < max_commands:
-                            act.commands.append(cmd)
+                        if cmd not in act.commands:
+                            _push(act.commands, cmd, max_commands, tail)
+    for act in out.values():
+        act.titles = [_scrub(_clip(titles[sid], 80), terms) for sid in sorted(act.sessions) if sid in titles]
     return out
 
 
@@ -226,14 +251,33 @@ def load_terms(cfg: dict[str, Any]) -> list[re.Pattern[str]]:
     return [term_pattern(str(t)) for t in data.get("redact") or []]
 
 
+def project_list(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """설정의 프로젝트 → (경로별 프로젝트 목록, 프로젝트 이름 → git 레포 경로들)."""
+    projects = []
+    # path는 문자열 또는 목록. 기기마다 경로가 다르면 전부 적는다 (profile.yaml이 git으로 기기 간 공유되므로)
+    for p in (cfg.get("progress") or {}).get("projects") or []:
+        paths = p.get("path") if isinstance(p.get("path"), list) else [p.get("path")]
+        projects += [{**p, "path": str(x)} for x in paths if p.get("name") and x]
+    repos: dict[str, list[str]] = {}
+    for p in projects:  # 없는 경로(다른 기기 경로)는 git_commits가 알아서 건너뜀
+        repos.setdefault(p["name"], [])
+        for r in p.get("repos") or [p["path"]]:
+            if str(r) not in repos[p["name"]]:
+                repos[p["name"]].append(str(r))
+    return projects, repos
+
+
+def daily_exists(cfg: dict[str, Any], project: str, day: date) -> bool:
+    """이 기기의 그날 일간 요약이 이미 있나. 기기 구분 이전 파일(날짜.md)도 인정. 다른 기기 파일은 상관없음."""
+    ddir = Path(cfg["_base_dir"]) / cfg["data_dir"] / "progress" / _safe(project) / "daily"
+    dev = device(cfg)
+    return (ddir / f"{day.isoformat()}.md").exists() or bool(dev and _daily_path(ddir, day, dev).exists())
+
+
 def collect(cfg: dict[str, Any], today: date, *, claude_root: Path | None = None) -> list[DayActivity]:
     """요약이 아직 없는, 끝난 날들의 활동. LLM 호출 없음 (dry-run·preview에서도 씀)."""
     pcfg = cfg.get("progress") or {}
-    # path는 문자열 또는 목록. 기기마다 경로가 다르면 전부 적는다 (profile.yaml이 git으로 기기 간 공유되므로)
-    projects = []
-    for p in pcfg.get("projects") or []:
-        paths = p.get("path") if isinstance(p.get("path"), list) else [p.get("path")]
-        projects += [{**p, "path": str(x)} for x in paths if p.get("name") and x]
+    projects, repos = project_list(cfg)
     if not projects:
         return []
     tz = ZoneInfo(cfg["timezone"])
@@ -241,19 +285,9 @@ def collect(cfg: dict[str, Any], today: date, *, claude_root: Path | None = None
     since = today - timedelta(days=int(pcfg.get("backfill_days", 7)))
     acts = scan_logs(claude_root or Path.home() / ".claude" / "projects", projects, tz=tz, since=since,
                      until=today, terms=terms)
-    out_dir = Path(cfg["_base_dir"]) / cfg["data_dir"] / "progress"
-    repos: dict[str, list[str]] = {}
-    for p in projects:  # 없는 경로(다른 기기 경로)는 git_commits가 알아서 건너뜀
-        repos.setdefault(p["name"], [])
-        for r in p.get("repos") or [p["path"]]:
-            if str(r) not in repos[p["name"]]:
-                repos[p["name"]].append(str(r))
     result = []
-    dev = device(cfg)
     for (name, d), act in sorted(acts.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        ddir = out_dir / _safe(name) / "daily"
-        # 기기 구분 이전 파일(날짜.md)이 있거나 이 기기의 파일이 이미 있으면 건너뜀. 다른 기기 파일은 상관없음
-        if (ddir / f"{d.isoformat()}.md").exists() or (dev and _daily_path(ddir, d, dev).exists()):
+        if daily_exists(cfg, name, d):
             continue
         for repo in repos[name]:
             act.commits += git_commits(Path(repo), d, tz, terms)

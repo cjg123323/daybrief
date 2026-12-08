@@ -381,16 +381,52 @@ def _progress(rows: list[dict[str, str]], *, link: bool = True) -> str:
     return "\n".join(out)
 
 
+def _live(items: list[dict[str, Any]]) -> str:
+    """'진행 중' 카드: 오늘(또는 아직 일간 요약이 없는 어제) 활동. daybrief serve가 몇 분마다 갱신 (live.py).
+    모든 글은 로그에서 나온 것이므로 escape."""
+    if not items:
+        return ""
+    color = KIND_COLOR["progress"]
+    out = ["<h2>진행 중</h2>"]
+    for it in items:
+        when = f"오늘 {it.get('last_at', '')}까지" if it.get("is_today") else "어제 (일간 요약 대기)"
+        parts = ['<div class="card">',
+                 f'<div class="top"><span class="tag" style="background:{color}">진행 중</span>'
+                 f'<span class="title">{html.escape(it["project"])} · {html.escape(when)}</span></div>']
+        if it.get("summary"):
+            parts.append(f'<pre class="reason">{html.escape(it["summary"])}</pre>')
+        stats = [f"세션 {int(it.get('sessions', 0))}", f"편집 파일 {int(it.get('n_files', 0))}",
+                 f"커밋 {len(it.get('commits') or [])}"]
+        if it.get("summary_at"):
+            stats.append(f"요약 {html.escape(it['summary_at'])} 기준")
+        parts.append(f'<div class="meta">{" · ".join(stats)}</div>')
+        rows = []
+        for label, key in (("세션", "titles"), ("최근 요청", "requests"), ("편집 파일", "files"), ("커밋", "commits")):
+            vals = it.get(key) or []
+            if vals:
+                rows.append(f'<div class="meta">{label}</div><ul>'
+                            + "".join(f"<li>{html.escape(str(v))}</li>" for v in vals) + "</ul>")
+        if rows:
+            # 요약이 아직 없으면 기록을 펼쳐 둔다 (그게 지금 볼 수 있는 전부)
+            opened = "" if it.get("summary") else " open"
+            parts.append(f'<details class="pairs"{opened}><summary>오늘 기록</summary>{"".join(rows)}</details>')
+        parts.append('<div class="meta">근거: Claude Code 세션 로그·git (이 기기, 몇 분마다 갱신)</div></div>')
+        out.append("\n".join(parts))
+    return "\n".join(out)
+
+
 def render(digests: list[dict[str, Any]], *, library: dict[str, Any] | None = None,
            refresh_minutes: int = 10, max_per_section: int = 8, title: str = "Daybrief",
            progress_rows: list[dict[str, str]] | None = None, full: bool = False,
            background: str | None = None, bottom_inset: int = 48, open_days: int = 7,
-           today_date: date | None = None, save: dict[str, Any] | None = None) -> str:
+           today_date: date | None = None, save: dict[str, Any] | None = None,
+           live_items: list[dict[str, Any]] | None = None) -> str:
     """digests: 최신 날짜가 먼저.
     full=False (바탕화면, Lively): Lively는 휠을 넘겨주지 않으므로 열마다 클릭식 스크롤 막대.
       글은 자르지 않고, 섹션당 max_per_section개만 보이며 나머지는 '더 보기'/'전체 펼치기'로 페이지 안에서 펼친다.
     full=True (full.html, 탐색기에서 브라우저로 직접 열기): 모든 항목, 줄임 없음, 일반 스크롤.
-    save={"port","token"}: 논문 카드에 저장 버튼 (daybrief serve)."""
+    save={"port","token"}: 논문 카드에 저장 버튼 (daybrief serve).
+    live_items: '진행 중' 카드 (live.visible). 오른쪽 열 맨 위."""
     if full:
         max_per_section = 10**6
     today = digests[0] if digests else {"date": "", "generated_at": "", "failures": [], "entries": []}
@@ -411,6 +447,7 @@ def render(digests: list[dict[str, Any]], *, library: dict[str, Any] | None = No
         body.append(f'<div class="fail"><b>⚠ 수집 실패</b> · {fails}</div>')
     if not digests:
         body.append('<div class="empty">아직 다이제스트가 없습니다. <code>daybrief run</code>을 먼저 실행하세요.</div>')
+        body.append(_live(live_items or []))
         if progress_rows:
             body.append(_progress(progress_rows))
     else:
@@ -419,7 +456,8 @@ def render(digests: list[dict[str, Any]], *, library: dict[str, Any] | None = No
         kw: dict[str, Any] = {"library": library, "max_per_section": max_per_section, "expandable": not full,
                               "ref": ref, "open_days": open_days, "save": save}
         left = _column(digests, LEFT_KINDS, empty="관련 항목이 없습니다.", **kw)
-        right = _column(digests, RIGHT_KINDS, empty="새 공지·지원사업 없음", **kw)
+        # 진행 중 카드는 오른쪽 열 맨 위: 방금 한 일이 바로 보이게
+        right = _live(live_items or []) + _column(digests, RIGHT_KINDS, empty="새 공지·지원사업 없음", **kw)
         if progress_rows:  # 진행 요약은 오른쪽 열 아래 (논문 카드가 길어 왼쪽은 공간이 모자람)
             right += _progress(progress_rows, link=full)
         body.append(f'<div class="grid">{_pane("left", left, rail=not full)}'
@@ -507,7 +545,7 @@ def write(cfg: dict[str, Any]) -> Path:
     out = base / dcfg.get("dir", "dashboard") / "index.html"
     full_path = out.parent / "full.html"
     out.parent.mkdir(parents=True, exist_ok=True)
-    from daybrief import progress, shelf  # 순환 import 방지 (progress → profiling → ...)
+    from daybrief import live, progress, shelf  # 순환 import 방지 (progress → profiling → ...)
 
     ss = shelf.settings(cfg)
 
@@ -523,6 +561,9 @@ def write(cfg: dict[str, Any]) -> Path:
                           "today_date": datetime.now(ZoneInfo(cfg.get("timezone", "Asia/Seoul"))).date(),
                           # 논문 저장 버튼: save.dir이 있을 때만 (토큰은 대시보드 폴더에, git에 안 올라감)
                           "save": {"port": ss["port"], "token": shelf.token(cfg)} if ss else None}
-    full_path.write_text(render(digests, full=True, **kw), "utf-8")
-    out.write_text(render(digests, **kw), "utf-8")
+    # 진행 중 카드: serve가 써 둔 상태 파일만 읽는다 (여기서 로그를 스캔하지 않음)
+    kw["live_items"] = live.visible(cfg, kw["today_date"])
+    # serve가 몇 분마다 다시 쓰므로 바꿔 끼우기 (바탕화면이 반쯤 쓴 파일을 읽지 않게)
+    live.write_atomic(full_path, render(digests, full=True, **kw))
+    live.write_atomic(out, render(digests, **kw))
     return out

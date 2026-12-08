@@ -56,6 +56,15 @@ daybrief progress --config profile.yaml --preview   # LLM 없이: 요약 대상 
 ```
 Claude Code는 오래된 로그를 지우므로 `~/.claude/settings.json`에 `"cleanupPeriodDays": 365`를 권장.
 
+### 오늘 진행 중 (바로 반영)
+일간 요약은 하루가 끝난 뒤(다음 실행)에 만들어지므로, 그 사이 공백을 `daybrief serve`가 채운다.
+- 5분마다 오늘의 Claude Code 로그·git을 보고 바탕화면 오른쪽 열 맨 위에 **진행 중** 카드를 올린다
+  (세션 제목, 최근 요청, 편집 파일, 커밋 — LLM 없음).
+- 활동이 바뀌었으면 최대 1시간에 한 번 저가 모델(`models.cheap`)로 짧은 요약을 붙인다 (첫 요약은 바로).
+- 어제 카드는 다음 날 `daybrief run`이 일간 요약을 만들 때까지 남는다.
+- 상태는 `dashboard/.live.json`(git 제외)에만 둔다. 설정: `progress.live: {minutes: 5, summary_minutes: 60, summarize: true}`,
+  끄려면 `progress.live: false`. `daybrief serve`가 떠 있어야 한다 (`install_windows.ps1`은 `save:`가 있을 때 등록).
+
 ## 정부·지자체 지원사업 (보조금24)
 1. [data.go.kr](https://www.data.go.kr/data/15113968/openapi.do) "행정안전부_대한민국 공공서비스(혜택) 정보" 활용신청 (자동승인).
 2. 마이페이지의 일반 인증키(Decoding)를 **환경변수**로: `[Environment]::SetEnvironmentVariable("DATA_GO_KR_KEY", "<키>", "User")` (파일에 넣지 말 것).
