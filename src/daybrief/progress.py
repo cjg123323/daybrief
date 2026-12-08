@@ -186,7 +186,9 @@ def git_commits(repo: Path, day: date, tz: ZoneInfo, terms: list[re.Pattern[str]
     try:
         r = subprocess.run(["git", "-C", str(repo), "log", "--no-merges", f"--since={start.isoformat()}",
                             f"--until={end.isoformat()}", "--pretty=format:%h %s"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+                           # 창 없는 daybrief serve(pythonw)에서 git을 부를 때 콘솔 창이 번쩍이지 않게
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return []
     return [redact(_clip(ln, 150), terms) for ln in r.stdout.splitlines() if ln.strip()]
