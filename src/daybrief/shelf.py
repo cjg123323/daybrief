@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 import secrets
-import shutil
 import threading
 import webbrowser
 from collections.abc import Callable
@@ -23,11 +22,9 @@ import httpx
 
 from daybrief import http
 
-# API 키 → 폴더 이름. 폴더는 save.dir 아래에 만든다
-CATEGORIES: dict[str, str] = {"interest": "흥미", "later": "나중에", "cite": "인용"}
 DEFAULT_PORT = 8765
 MAX_PDF_BYTES = 80 * 1024 * 1024
-INDEX = "saved.jsonl"   # 저장 기록 (한 줄 = 논문 × 분류)
+INDEX = "saved.jsonl"   # 저장 기록 (한 줄 = 논문 하나)
 BIB = "daybrief.bib"    # 저장한 논문 전체의 BibTeX (doi.org 제공)
 
 Fetch = Callable[..., httpx.Response]
@@ -152,41 +149,28 @@ def _records(root: Path) -> list[dict[str, Any]]:
     return out
 
 
-def saved_map(cfg: dict[str, Any]) -> dict[str, list[str]]:
-    """{항목 id: [분류,...]} — 바탕화면이 이미 저장한 버튼을 표시하는 데 쓴다."""
+def saved_ids(cfg: dict[str, Any]) -> list[str]:
+    """저장한 논문 id 목록 — 바탕화면이 이미 저장한 버튼을 표시하는 데 쓴다."""
     s = settings(cfg)
-    out: dict[str, list[str]] = {}
-    for r in _records(s["dir"]) if s else []:
-        cats = out.setdefault(r["id"], [])
-        if r["category"] not in cats:
-            cats.append(r["category"])
-    return out
+    return list(dict.fromkeys(r["id"] for r in (_records(s["dir"]) if s else [])))
 
 
-def save(cfg: dict[str, Any], item: dict[str, Any], category: str, *, fetch: Fetch = http.get,
+def save(cfg: dict[str, Any], item: dict[str, Any], *, fetch: Fetch = http.get,
          open_url: Callable[[str], Any] = webbrowser.open, browser: bool = True) -> dict[str, Any]:
-    """논문 하나를 save.dir/<분류>/에 저장. 결과: status ('pdf'|'link'), path, message, (link면) open.
+    """논문 하나를 save.dir에 저장. 결과: status ('pdf'|'link'), path, message, folder, (link면) open.
     browser=False면 PDF가 없을 때 브라우저를 열지 않고 open URL만 돌려준다 (호출한 쪽이 연다)."""
     s = settings(cfg)
     if s is None:
         raise ValueError("profile.yaml에 save.dir이 없습니다")
-    if category not in CATEGORIES:
-        raise ValueError(f"알 수 없는 분류: {category}")
-    root = s["dir"]
-    folder = root / CATEGORIES[category]
+    folder = root = s["dir"]
     with _lock:
         folder.mkdir(parents=True, exist_ok=True)
         records = _records(root)
     name = filename(item)
     pdf = folder / f"{name}.pdf"
-    prev = next((Path(r["pdf"]) for r in records
-                 if r["id"] == item["id"] and r.get("pdf") and Path(r["pdf"]).is_file()), None)
     result: dict[str, Any]
     if pdf.is_file():
         result = {"status": "pdf", "path": str(pdf), "message": "이미 저장됨"}
-    elif prev is not None:  # 다른 분류로 이미 받은 PDF → 다시 받지 않고 복사
-        shutil.copy2(prev, pdf)
-        result = {"status": "pdf", "path": str(pdf), "message": "PDF 저장 (복사)"}
     else:
         got = download_pdf(pdf_candidates(item, fetch), fetch)
         if got:
@@ -205,15 +189,15 @@ def save(cfg: dict[str, Any], item: dict[str, Any], category: str, *, fetch: Fet
     bib_path = root / BIB
     with _lock:
         known = bib_path.read_text("utf-8").lower() if bib_path.exists() else ""
-    seen = any(r["id"] == item["id"] for r in records)  # 다른 분류로 이미 저장 → BibTeX도 이미 있음
+    seen = any(r["id"] == item["id"] for r in records)  # 이미 저장한 논문 → BibTeX도 이미 있음
     if doi and not seen and doi.lower().removeprefix("https://doi.org/") not in known:
         entry = bibtex(doi, fetch)
         if entry:
             with _lock, bib_path.open("a", encoding="utf-8") as f:
                 f.write(entry + "\n\n")
     with _lock:
-        if not any(r["id"] == item["id"] and r["category"] == category for r in _records(root)):
-            rec = {"id": item["id"], "category": category, "title": item["title"], "doi": doi,
+        if not any(r["id"] == item["id"] for r in _records(root)):
+            rec = {"id": item["id"], "title": item["title"], "doi": doi,
                    "journal": item["meta"].get("journal"), "authors": item["meta"].get("authors") or [],
                    "published_at": item.get("published_at"), "url": item["url"],
                    "pdf": result["path"] if result["status"] == "pdf" else None,

@@ -208,7 +208,7 @@ SAVE_JS = """
   var API = '__API__', TOKEN = '__TOKEN__';
   var boxes = document.querySelectorAll('.save');
   if (!boxes.length) { return; }
-  function mark(box, cat) { var b = box.querySelector('a[data-cat="' + cat + '"]'); if (b) { b.classList.add('on'); } }
+  function mark(box) { var b = box.querySelector('a'); if (b) { b.classList.add('on'); b.textContent = '저장됨'; } }
   function click(e) {
     e.preventDefault();
     var a = e.currentTarget, box = a.parentNode, msg = box.querySelector('.msg');
@@ -217,16 +217,14 @@ SAVE_JS = """
     fetch(a.href + '&fmt=json').then(function (r) { return r.json(); }).then(function (res) {
       a.classList.remove('busy');
       if (res.error) { msg.textContent = res.error; return; }
-      mark(box, a.getAttribute('data-cat'));
+      mark(box);
       msg.textContent = res.message + ' · ' + res.folder;
     }).catch(function () { a.classList.remove('busy'); msg.textContent = '저장 서버에 연결 못 함 (daybrief serve)'; });
   }
-  fetch(API + '/saved?token=' + TOKEN).then(function (r) { return r.json(); }).then(function (m) {
+  fetch(API + '/saved?token=' + TOKEN).then(function (r) { return r.json(); }).then(function (ids) {
     for (var i = 0; i < boxes.length; i++) {
-      var cats = m[boxes[i].getAttribute('data-id')] || [];
-      for (var c = 0; c < cats.length; c++) { mark(boxes[i], cats[c]); }
-      var links = boxes[i].querySelectorAll('a[data-cat]');
-      for (var k = 0; k < links.length; k++) { links[k].addEventListener('click', click); }
+      if (ids.indexOf(boxes[i].getAttribute('data-id')) >= 0) { mark(boxes[i]); }
+      boxes[i].querySelector('a').addEventListener('click', click);
     }
   }).catch(function () {
     document.body.classList.add('noserve');
@@ -237,12 +235,9 @@ SAVE_JS = """
 
 
 def _save_box(item_id: str, save: dict[str, Any]) -> str:
-    from daybrief.shelf import CATEGORIES  # 순환 import 방지
-
-    base = f"http://127.0.0.1:{int(save['port'])}/save?id={quote(item_id)}&token={quote(save['token'])}"
-    links = "".join(f'<a data-cat="{k}" href="{html.escape(f"{base}&cat={k}", quote=True)}" target="_blank" '
-                    f'rel="noopener">{html.escape(v)}</a>' for k, v in CATEGORIES.items())
-    return f'<div class="save" data-id="{html.escape(item_id, quote=True)}">저장 {links}<span class="msg"></span></div>'
+    href = f"http://127.0.0.1:{int(save['port'])}/save?id={quote(item_id)}&token={quote(save['token'])}"
+    link = f'<a href="{html.escape(href, quote=True)}" target="_blank" rel="noopener">저장</a>'
+    return f'<div class="save" data-id="{html.escape(item_id, quote=True)}">{link}<span class="msg"></span></div>'
 
 
 def _pane(key: str, content: str, *, rail: bool) -> str:

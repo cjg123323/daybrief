@@ -29,7 +29,7 @@ library:
   proxy_prefix: ""      # TODO: 도서관 프록시 접두어 (도서관 홈페이지에서 확인). 비우면 DOI 링크 그대로
   pdf_inbox: false      # true면 inbox/papers/에 직접 넣은 PDF를 로컬에서 본문 요약 (opt-in)
 
-# 바탕화면 논문 카드의 '저장 흥미/나중에/인용' 버튼 → dir/<분류>/ 에 PDF (OA만) + daybrief.bib + saved.jsonl
+# 바탕화면 논문 카드의 '저장' 버튼 → dir/ 에 PDF (OA만) + daybrief.bib + saved.jsonl
 # 구독 논문은 받지 않고 OA 페이지나 도서관 경유 링크를 브라우저로 연다 (원칙 9). git 동기화 대상 아님
 save:
   dir: "~/Documents/papers"

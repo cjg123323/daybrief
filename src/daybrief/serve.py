@@ -6,9 +6,9 @@
 - 저장 대상은 digest에 있는 논문 id뿐이다. 임의 URL은 받지 않는다.
 
 GET /ping                              → {"ok": true}
-GET /saved?token=                      → {id: [분류...]}
-GET /save?id=&cat=&token=&fmt=json     → 저장 결과 JSON (바탕화면 스크립트용)
-GET /save?id=&cat=&token=              → 결과 HTML (스크립트가 막혀 링크가 브라우저로 열렸을 때)
+GET /saved?token=                      → [저장한 id...]
+GET /save?id=&token=&fmt=json          → 저장 결과 JSON (바탕화면 스크립트용)
+GET /save?id=&token=                   → 결과 HTML (스크립트가 막혀 링크가 브라우저로 열렸을 때)
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def make_server(cfg: dict[str, Any], port: int | None = None) -> ThreadingHTTPSe
             if not secrets.compare_digest(q.get("token", ""), shelf.token(cfg)):
                 return self._json(403, {"error": "token"})
             if u.path == "/saved":
-                return self._json(200, shelf.saved_map(cfg))
+                return self._json(200, shelf.saved_ids(cfg))
             if u.path != "/save":
                 return self._json(404, {"error": "not found"})
             as_json = q.get("fmt") == "json"
@@ -86,7 +86,7 @@ def make_server(cfg: dict[str, Any], port: int | None = None) -> ThreadingHTTPSe
             try:
                 # JSON(바탕화면 스크립트)일 때만 서버가 브라우저를 연다.
                 # HTML이면 이미 브라우저 안이므로 결과 페이지가 그 주소로 이동한다
-                res = shelf.save(cfg, item, q.get("cat", ""), browser=as_json)
+                res = shelf.save(cfg, item, browser=as_json)
             except Exception as e:  # noqa: BLE001 — 버튼 하나 실패로 서버가 죽지 않게
                 log.exception("save failed")
                 msg = f"저장 실패: {type(e).__name__}: {str(e)[:200]}"
