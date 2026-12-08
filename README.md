@@ -20,8 +20,12 @@ daybrief init-profile --roots <연구 폴더>               # profile.proposed.y
 daybrief resolve-journals journals.yaml --mailto you@example.com
 daybrief run --config profile.yaml --dry-run              # LLM 없이 수집만 확인
 set ANTHROPIC_API_KEY=...                                 # Windows
+set OPENALEX_API_KEY=...                                  # 무료, openalex.org/settings/api (2026-02부터 사실상 필수)
 daybrief run --config profile.yaml
 ```
+키는 파일이 아니라 사용자 환경변수에 둔다: `[Environment]::SetEnvironmentVariable("OPENALEX_API_KEY", "<키>", "User")`.
+OpenAlex 키가 없으면 키 없는 공용 한도(IP당 하루 소액)를 넘거나 다음 페이지로 넘어갈 때 `401 Unauthorized`가 난다.
+
 결과: `data/digest/YYYY-MM-DD.md`, `.json`, 그리고 바탕화면용 `dashboard/index.html`
 
 ## 바탕화면에 띄우기 (Windows)
