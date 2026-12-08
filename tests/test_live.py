@@ -131,7 +131,10 @@ def test_dashboard_shows_live_card_escaped_on_top_of_right_column(tmp_path: Path
     item = {"project": "RLV", "day": "2026-12-08", "is_today": True, "last_at": "14:10", "sessions": 1,
             "n_files": 1, "titles": ["<b>t</b>"], "requests": ["요청"], "files": ["sim/run.py"], "commits": [],
             "summary": "- 지금까지: x", "summary_at": "14:12"}
-    out = dashboard.render([d], live_items=[item])
+    daily = {"project": "RLV", "period": "daily", "label": "2026-12-07", "path": str(tmp_path / "x.md"),
+             "text": "- 한 일: 어제"}
+    out = dashboard.render([d], live_items=[item], progress_rows=[daily])
     assert "RLV · 오늘 14:10까지" in out and "&lt;b&gt;t&lt;/b&gt;" in out and "요약 14:12 기준" in out
-    assert out.index("진행 중</h2>") < out.index("장학금 신청")  # 오른쪽 열 맨 위
-    assert "진행 중</h2>" not in dashboard.render([d])
+    # '프로젝트 진행' 섹션 안, 완성된 일간 요약보다 위. 공지 열 위로 튀어나오지 않는다
+    assert out.index("장학금 신청") < out.index("프로젝트 진행") < out.index("RLV · 오늘") < out.index("RLV · 2026-12-07")
+    assert "RLV · 오늘" not in dashboard.render([d], progress_rows=[daily])
